@@ -6,6 +6,7 @@ import { ArrowLeft, Zap, ZapOff, DollarSign, Target, RefreshCw, Archive } from '
 import Link from 'next/link'
 import { runNine as sharedRunNine } from '@/lib/payouts'
 import DayBar from '@/components/DayBar'
+import { useTripView } from '@/components/useTripView'
 
 // ── TYPES ──────────────────────────────────────────────────────────
 type BallType = 'net' | 'gross'
@@ -229,20 +230,33 @@ function calculateMatchSkins(
 }
 
 export default function PayoutsPage() {
- const [scores, setScores] = useState<Record<string, number[]>>({})
+ const [liveScores, setScores] = useState<Record<string, number[]>>({})
  const [expandedWheelPair, setExpandedWheelPair] = useState<string|null>(null)
  const [activeMode, setActiveMode] = useState('')
  const [isMock, setIsMock] = useState(false)
  const [archiving, setArchiving] = useState(false)
  const [archiveSuccess, setArchiveSuccess] = useState(false)
- const [matches, setMatches] = useState<any[]>([])
- const [players, setPlayers] = useState<any[]>([])
- const [teams, setTeams] = useState<any[]>([])
- const [course, setCourse] = useState<any>({
+ const [liveMatches, setMatches] = useState<any[]>([])
+ const [livePlayers, setPlayers] = useState<any[]>([])
+ const [liveTeams, setTeams] = useState<any[]>([])
+ const [liveCourse, setCourse] = useState<any>({
  pars: Array(18).fill(4),
  holes: Array.from({length:18}, (_, i) => ({ par:4, hcp:i+1 }))
  })
- const [format, setFormat] = useState<FormatSpec>(JEFFS_BLITZ)
+ const [liveFormat, setFormat] = useState<FormatSpec>(JEFFS_BLITZ)
+
+ // ── WHICH DAY IS ON SCREEN ──
+ // Tapping another day in the day bar shows that day's payouts, finished
+ // days included, worked out from its saved scores and matches. It never
+ // changes which day is open for scoring.
+ const trip = useTripView()
+ const other = trip.other
+ const scores: Record<string, number[]> = other ? other.scores : liveScores
+ const matches: any[] = other ? Object.values(other.matchups || {}) : liveMatches
+ const players: any[] = other ? Object.values(other.roster || {}) : livePlayers
+ const teams: any[] = other ? Object.values(other.teams || {}) : liveTeams
+ const course: any = other ? (other.course?.holes ? other.course : { ...liveCourse, ...other.course }) : liveCourse
+ const format: FormatSpec = other ? (other.format || JEFFS_BLITZ) : liveFormat
 
  useEffect(() => {
  onValue(ref(db,'tournament/meta'), snap => { const m=snap.val()||{}; setActiveMode(m.mode||''); setIsMock(!!m.isMock) })
@@ -640,7 +654,7 @@ export default function PayoutsPage() {
  <ArrowLeft size={18}/> HUB
  </Link>
 
- <DayBar inset/>
+ <DayBar inset meta={trip.meta} openDay={trip.openDay} viewDay={trip.viewDay} onView={trip.setView} status={trip.status} courseName={course?.name}/>
 
  <div className="flex items-center justify-between mb-8 max-w-4xl mx-auto">
  <div className="flex items-center gap-4">
