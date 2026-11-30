@@ -7,6 +7,7 @@ import { Home, CheckCircle2, Lock, Unlock, Eye, EyeOff, Archive, Copy, X, AlertT
 import { applyDraws, normalizeDraws, type DrawMap } from '@/lib/draws'
 import Link from 'next/link'
 import DayBar from '@/components/DayBar'
+import { useTripView } from '@/components/useTripView'
 
 
 // ── GOLF SCORING SYMBOL ────────────────────────────────────────────
@@ -74,22 +75,43 @@ function debounce<T extends (...args: any[]) => any>(fn: T, delay: number) {
 }
 
 export default function ScorerPage() {
- const [scores, setScores] = useState<Record<string, number[]>>({})
- const [course, setCourse] = useState<any>({ pars: Array(18).fill(4) })
- const [money, setMoney] = useState<any>({})
- const [matchups, setMatchups] = useState<any>({})
+ // Live data for the day open for scoring
+ const [liveScores, setScores] = useState<Record<string, number[]>>({})
+ const [liveCourse, setCourse] = useState<any>({ pars: Array(18).fill(4) })
+ const [liveMoney, setMoney] = useState<any>({})
+ const [liveMatchups, setMatchups] = useState<any>({})
+ const [liveTeams, setTeams] = useState<any[]>([])
+ const [livePlayers, setPlayers] = useState<any[]>([])
+ const [livePairings, setPairings] = useState<any[]>([])
+ const [liveDraws, setDraws] = useState<DrawMap>({})
+
+ // ── WHICH DAY IS ON SCREEN ──
+ // Tapping another day in the day bar shows that day's cards, finished
+ // days included. Another day is always view-only: nothing on this page
+ // can write to it, and the open day's scores are never touched.
+ const trip = useTripView()
+ const other = trip.other
+ const viewOnly = !!other
+ const scores: Record<string, number[]> = other ? other.scores : liveScores
+ const course: any = other ? other.course : liveCourse
+ const money: any = other ? other.money : liveMoney
+ const matchups: any = other ? other.matchups : liveMatchups
+ const teams: any[] = other ? Object.values(other.teams || {}) : liveTeams
+ const players: any[] = other ? Object.values(other.roster || {}) : livePlayers
+ const pairings: any[] = other ? Object.values(other.pairings || {}) : livePairings
+ const draws: DrawMap = other ? normalizeDraws(other.draws) : liveDraws
+
  const allPars: number[] = course.pars || Array(18).fill(4)
  const nineHole: boolean = !!course.nineHole
  const nineHoleStart: 'front'|'back' = course.nineHoleStart || 'front'
  const holeOffset: number = nineHole && nineHoleStart === 'back' ? 9 : 0
  const pars: number[] = nineHole ? allPars.slice(holeOffset, holeOffset + 9) : allPars
- const [teams, setTeams] = useState<any[]>([])
- const [players, setPlayers] = useState<any[]>([])
  const [saveStatus, setSaveStatus] = useState<'idle'|'saving'|'saved'>('idle')
 
  const { role } = useAuth()
  const canEdit = role === 'scorer' || role === 'master'
- const [editMode, setEditMode] = useState(false)
+ const [editModeOn, setEditMode] = useState(false)
+ const editMode = editModeOn && !viewOnly
  const [isAdmin, setIsAdmin] = useState(false)
  const [activeMode, setActiveMode] = useState('')
  const [isMock, setIsMock] = useState(false)
@@ -117,7 +139,6 @@ export default function ScorerPage() {
  // today. When the day has pairings the cards are laid out by group, since
  // that is how a card is kept on the course. Scores are stored per player
  // either way, so the view is only a layout choice.
- const [pairings, setPairings] = useState<any[]>([])
  const [viewBy, setViewBy] = useState<'pairing'|'team'>('pairing')
  const teamOf = (pid: string) => teams.find((t:any) => (t.playerIds || []).includes(pid))
  const sortedPairings = [...pairings].sort((a:any, b:any) => (a.order ?? 0) - (b.order ?? 0))
@@ -133,7 +154,6 @@ export default function ScorerPage() {
  // A player who misses a day can take another player's card. The drawn card
  // is written into scores like any other, so results and matches need no
  // special handling; tournament/draws records the source so skins can skip it.
- const [draws, setDraws] = useState<DrawMap>({})
  const [drawFor, setDrawFor] = useState<any>(null)
  const [drawSource, setDrawSource] = useState('')
 
@@ -144,12 +164,13 @@ export default function ScorerPage() {
 
  // Keep every drawn card in step with its source as scores are entered.
  useEffect(() => {
-   if (!Object.keys(draws).length || !players.length) return
-   const next = applyDraws(scores, draws, nineHole ? 9 : 18)
-   const changed = Object.keys(draws).some(pid =>
-     JSON.stringify(next[pid] || []) !== JSON.stringify(scores[pid] || []))
+   // Live data only — never the day being viewed.
+   if (!Object.keys(liveDraws).length || !livePlayers.length) return
+   const next = applyDraws(liveScores, liveDraws, liveCourse.nineHole ? 9 : 18)
+   const changed = Object.keys(liveDraws).some(pid =>
+     JSON.stringify(next[pid] || []) !== JSON.stringify(liveScores[pid] || []))
    if (changed) { setScores(next); saveScoresNow(next) }
- }, [scores, draws, players])
+ }, [liveScores, liveDraws, livePlayers])
 
  const saveScoresNow = async (sc: Record<string, number[]>) => {
    await set(ref(db, 'tournament/scores'), sc)
@@ -164,6 +185,7 @@ export default function ScorerPage() {
  }
 
  const clearDraw = async (pid: string) => {
+   if (viewOnly) return
    await set(ref(db, `tournament/draws/${pid}`), null)
    const cleared = { ...scores, [pid]: Array(18).fill(0) }
    setScores(cleared); await saveScoresNow(cleared)
@@ -203,12 +225,12 @@ export default function ScorerPage() {
  )
 
  const updateScore = (pid: string, holeIdx: number, val: number) => {
- if (!editMode) return
- if (draws[pid]) return // drawn cards mirror their source
- const current = scores[pid] || Array(18).fill(0)
+ if (!editMode || viewOnly) return
+ if (liveDraws[pid]) return // drawn cards mirror their source
+ const current = liveScores[pid] || Array(18).fill(0)
  const updated = [...current]
  updated[holeIdx] = val
- const newScores = { ...scores, [pid]: updated }
+ const newScores = { ...liveScores, [pid]: updated }
  setScores(newScores)
  latestScores.current = { ...latestScores.current, [pid]: updated }
  dirtyIds.current.add(pid)
@@ -301,7 +323,7 @@ export default function ScorerPage() {
 
 
 
- <DayBar/>
+ <DayBar meta={trip.meta} openDay={trip.openDay} viewDay={trip.viewDay} onView={trip.setView} status={trip.status} courseName={course?.name}/>
 
  {/* Legend */}
  <div className="max-w-7xl mx-auto px-4 py-3 flex items-center gap-4 overflow-x-auto border-b border-zinc-900/50">
@@ -322,7 +344,7 @@ export default function ScorerPage() {
  <div className="max-w-7xl mx-auto px-2 sm:px-4 pt-6 space-y-10">
 
  {/* Lock/Unlock — TOP */}
- <div className="px-2">
+ {!viewOnly && <div className="px-2">
  {editMode ? (
  <button onClick={lockScorer}
  className="w-full flex items-center justify-center gap-3 bg-emerald-500/10 hover:bg-emerald-500/20 border-2 border-emerald-500/40 hover:border-emerald-500 text-emerald-400 py-4 rounded-2xl font-bold text-sm transition-all">
@@ -334,7 +356,7 @@ export default function ScorerPage() {
  <Unlock size={18}/> Unlock to Edit Scores
  </button>
  )}
- </div>
+ </div>}
 
  {/* Draw scores — visible summary so the feature is findable */}
  {(Object.keys(draws).length > 0 || editMode) && (
@@ -602,7 +624,7 @@ export default function ScorerPage() {
  <Lock size={18}/> Lock Scorer
  </button>
  )}
- {!editMode && (
+ {!editMode && !viewOnly && (
  <button
  onClick={() => { if (canEdit) setEditMode(true) }}
  className="w-full flex items-center justify-center gap-3 bg-zinc-900/60 hover:bg-zinc-900 border border-zinc-700 hover:border-emerald-500 text-zinc-500 hover:text-emerald-400 py-4 rounded-2xl font-bold text-sm transition-all"
